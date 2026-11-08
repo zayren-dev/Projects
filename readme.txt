@@ -1,1 +1,1 @@
-"Adding progress for Nov 7" 
+"Progress for Nov 8" 
