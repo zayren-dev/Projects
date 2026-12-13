@@ -5932,6 +5932,13 @@ lvl[3][197] = '#';
 lvl[4][197] = '#';
 lvl[5][197] = '#';
 lvl[6][197] = '#';
+
+// FIX LEVEL 2 (aakhri screen): row 10 ki zameen par gira hua player wapas upar chadh sake, isliye do chhoti (invisible) seedhiyan
+// pehli: row 9 (zameen se 64 upar), doosri: row 7 (aur 128 upar), wahan se row 5 ka platform aur phir aage Level 3 ka raasta
+for (int j = 192; j <= 193; j++)
+    lvl[9][j] = '#';
+for (int j = 195; j <= 196; j++)
+    lvl[7][j] = '#';
 }
      
 
@@ -6862,6 +6869,692 @@ int screen_y = 896;
 
 
 
+// =====================================================================================================
+// NAYA MENU AUR INTERACTIVE TUTORIAL  (MENU BATCH)
+// Purana "press T / V / B / N ..." wala menu hata diya. Ab proper menu hai: animated background, buttons
+// (mouse se click ya Up/Down + Enter), PLAY dabane par seedha tutorial (compulsory), LEARN CONTROLS mein keys
+// dabane par light hoti hain, aur tutorial ki screens (35 se 38) par live instructions ka panel aata hai.
+// Sab kuch code se draw hota hai (koi nayi image nahi chahiye), sirf Assets/Data/font.ttf (HUD wala font) use hota hai.
+// =====================================================================================================
+const bool DEV_SHORTCUTS = false;      // true karo to purane T / V / B / N / M / X / H / C shortcut keys wapas (sirf testing ke liye)
+
+const int MENU_ACT_NONE = 0;
+const int MENU_ACT_PLAY = 1;
+const int MENU_ACT_QUIT = 2;
+int menuTick = 0;           // menu ki animation ka counter
+int menuSel = 0;            // kaun sa button chuna hua hai (0 PLAY, 1 LEARN CONTROLS, 2 QUIT)
+int menuSfx = 0;            // 0 kuch nahi, 1 hover ki awaaz, 2 click ki awaaz (main isay bajata hai)
+bool menuBackHover = false; // controls screen ka BACK button
+int menuGoSel = 0;          // game over screen: 0 PLAY AGAIN, 1 MAIN MENU
+const char* menuGoText[2] = { "PLAY AGAIN", "MAIN MENU" };
+
+const float MENU_BTN_X = 376;
+const float MENU_BTN_W = 400;
+const float MENU_BTN_H = 68;
+const float MENU_BTN_Y0 = 470;
+const float MENU_BTN_GAP = 92;
+const float CTRL_BACK_X = 376;
+const float CTRL_BACK_Y = 770;
+const float CTRL_BACK_W = 400;
+const float CTRL_BACK_H = 64;
+const char* menuBtnText[3] = { "PLAY", "LEARN CONTROLS", "QUIT" };
+
+// chhota sa apna random (game ke rand() ko nahi chhedta)
+unsigned int menuSeed = 12345;
+int menuRand(int n)
+{
+    menuSeed = menuSeed * 1103515245u + 12345u;
+    return (int)((menuSeed >> 16) % (unsigned int)n);
+}
+
+// number ko text mein badalta hai (std::string use kiye baghair)
+void menuIntText(char* buf, int v)
+{
+    if (v < 0) v = 0;
+    char tmp[12];
+    int n = 0;
+    if (v == 0) { tmp[n] = '0'; n++; }
+    while (v > 0) { tmp[n] = (char)('0' + v % 10); n++; v = v / 10; }
+    int k = 0;
+    while (n > 0) { n--; buf[k] = tmp[n]; k++; }
+    buf[k] = 0;
+}
+
+// text ko (cx, cy) par beech mein rakhta hai
+void menuPlaceCentered(Text& t, float cx, float cy)
+{
+    FloatRect b = t.getLocalBounds();
+    t.setOrigin(b.left + b.width / 2, b.top + b.height / 2);
+    t.setPosition(cx, cy);
+}
+
+void menuBox(RenderWindow& window, float x, float y, float w, float h, Color fill, Color line, float lineThick)
+{
+    RectangleShape r(Vector2f(w, h));
+    r.setPosition(x, y);
+    r.setFillColor(fill);
+    r.setOutlineColor(line);
+    r.setOutlineThickness(lineThick);
+    window.draw(r);
+}
+
+void menuDot(RenderWindow& window, float cx, float cy, float rad, Color c)
+{
+    CircleShape d(rad);
+    d.setOrigin(rad, rad);
+    d.setPosition(cx, cy);
+    d.setFillColor(c);
+    window.draw(d);
+}
+
+// ---------------- background: aasman, chaand, 3 parallax skyline, uthte angaare ----------------
+const int MENU_EMBERS = 60;
+float emberX[MENU_EMBERS];
+float emberY[MENU_EMBERS];
+float emberV[MENU_EMBERS];
+float emberP[MENU_EMBERS];
+float emberR[MENU_EMBERS];
+bool emberReady = false;
+
+void menuDrawBackground(RenderWindow& window)
+{
+    // aasman: upar gehra neela, neeche laal (16 pixel ki patiyan)
+    for (int y = 0; y < 896; y += 16)
+    {
+        float t = y / 896.0f;
+        int rr = 14 + (int)(112 * t * t);
+        int gg = 8 + (int)(20 * t);
+        int bb = 42 + (int)(8 * t) - (int)(30 * t * t);
+        menuBox(window, 0, (float)y, 1152, 17, Color(rr, gg, bb), Color(0, 0, 0, 0), 0);
+    }
+    // laal chaand
+    float pulse = 0.5f + 0.5f * std::sin(menuTick * 0.03f);
+    menuDot(window, 800, 330, 200, Color(220, 50, 40, 22));
+    menuDot(window, 800, 330, 160, Color(220, 60, 40, 34));
+    menuDot(window, 800, 330, 120 + 4 * pulse, Color(235, 80, 50, 95));
+    // 3 layer ki imaratein, door wali dheemi, qareeb wali tez
+    for (int layer = 0; layer < 3; layer++)
+    {
+        const int N = 16;
+        int bw = 90 + layer * 24;
+        float speed = 0.25f + layer * 0.5f;
+        float scroll = std::fmod(menuTick * speed, (float)(N * bw));
+        Color col = Color(54 - layer * 20, 24 - layer * 8, 60 - layer * 22);
+        for (int i = 0; i < N; i++)
+        {
+            float x = i * bw - scroll;
+            if (x < -bw) x += N * bw;
+            int h = 110 + ((i * 47 + layer * 31 + ((i * i) % 7) * 23) % (170 + layer * 40));
+            float top = 896.0f - h - 20 * layer;
+            menuBox(window, x, top, (float)bw - 4, (float)h + 40, col, Color(0, 0, 0, 0), 0);
+            if (layer > 0)          // jalti bujhti khirkiyan
+            {
+                for (int k = 0; k < 6; k++)
+                {
+                    int wx = k % 2;
+                    int wy = k / 2;
+                    if (((i * 7 + k * 13 + menuTick / 90) % 5) == 0)
+                        menuBox(window, x + 14 + wx * 28, top + 14 + wy * 30, 9, 12, Color(255, 200, 90, 190), Color(0, 0, 0, 0), 0);
+                }
+            }
+        }
+    }
+    // uthte angaare
+    if (emberReady == false)
+    {
+        for (int i = 0; i < MENU_EMBERS; i++)
+        {
+            emberX[i] = (float)menuRand(1152);
+            emberY[i] = (float)menuRand(896);
+            emberV[i] = 0.5f + menuRand(100) / 40.0f;
+            emberP[i] = (float)menuRand(628) / 100.0f;
+            emberR[i] = 1.0f + menuRand(25) / 10.0f;
+        }
+        emberReady = true;
+    }
+    for (int i = 0; i < MENU_EMBERS; i++)
+    {
+        emberY[i] -= emberV[i];
+        emberX[i] += std::sin(emberP[i] + menuTick * 0.03f) * 0.6f;
+        if (emberY[i] < -10)
+        {
+            emberY[i] = 906;
+            emberX[i] = (float)menuRand(1152);
+        }
+        float a = 255.0f * (emberY[i] / 896.0f);
+        if (a < 40) a = 40;
+        menuDot(window, emberX[i], emberY[i], emberR[i], Color(255, 150 + menuRand(60), 40, (int)a));
+    }
+}
+
+// ---------------- main menu ----------------
+// mouse ghoome to us ke neeche wala button chun leta hai (hover ki awaaz ke liye menuSfx = 1)
+void menuUpdateHover(RenderWindow& window)
+{
+    static int lastMx = -1;
+    static int lastMy = -1;
+    Vector2i m = Mouse::getPosition(window);
+    if (m.x == lastMx && m.y == lastMy)
+        return;
+    lastMx = m.x;
+    lastMy = m.y;
+    Vector2f p = window.mapPixelToCoords(m);
+    for (int i = 0; i < 3; i++)
+    {
+        float by = MENU_BTN_Y0 + i * MENU_BTN_GAP;
+        if (p.x >= MENU_BTN_X && p.x <= MENU_BTN_X + MENU_BTN_W && p.y >= by && p.y <= by + MENU_BTN_H)
+        {
+            if (menuSel != i)
+            {
+                menuSel = i;
+                menuSfx = 1;
+            }
+        }
+    }
+}
+
+void menuDrawMain(RenderWindow& window, Font& font)
+{
+    menuTick++;
+    menuUpdateHover(window);
+    window.clear();
+    menuDrawBackground(window);
+
+    float intro = menuTick / 45.0f;                 // title upar se gir kar aata hai
+    if (intro > 1) intro = 1;
+    float drop = (1 - intro) * (1 - intro) * -300;
+    float pulse = 0.5f + 0.5f * std::sin(menuTick * 0.06f);
+
+    Text t;
+    t.setFont(font);
+    t.setStyle(Text::Bold);
+    // chamak (peeche wali dhundli copy)
+    t.setString("VICE");
+    t.setCharacterSize(176);
+    menuPlaceCentered(t, 576, 160 + drop);
+    t.setFillColor(Color(255, 110, 30, (int)(40 + 70 * pulse)));
+    t.setOutlineThickness(0);
+    t.setScale(1.07f, 1.07f);
+    window.draw(t);
+    t.setScale(1, 1);
+    t.setFillColor(Color(255, 196, 64));
+    t.setOutlineColor(Color(110, 24, 12));
+    t.setOutlineThickness(9);
+    window.draw(t);
+
+    t.setString("PROJECT DOOM");
+    t.setCharacterSize(54);
+    t.setStyle(Text::Regular);
+    menuPlaceCentered(t, 576, 300 + drop);
+    t.setFillColor(Color(236, 236, 246));
+    t.setOutlineColor(Color(24, 10, 34));
+    t.setOutlineThickness(5);
+    window.draw(t);
+    menuBox(window, 376, 352 + drop, 400, 4, Color(255, 150, 40, 220), Color(0, 0, 0, 0), 0);
+
+    // buttons (ek ek karke andar aate hain)
+    for (int i = 0; i < 3; i++)
+    {
+        float appear = (menuTick - 30 - i * 12) / 20.0f;
+        if (appear < 0) appear = 0;
+        if (appear > 1) appear = 1;
+        bool sel = (menuSel == i);
+        float bx = MENU_BTN_X + (1 - appear) * 500 + (sel ? 14 : 0);
+        float by = MENU_BTN_Y0 + i * MENU_BTN_GAP;
+        Color fill = sel ? Color(236, 140, 24) : Color(34, 24, 56, 215);
+        Color line = sel ? Color(255, 214, 120) : Color(130, 100, 180);
+        menuBox(window, bx, by, MENU_BTN_W, MENU_BTN_H, fill, line, 3);
+        if (sel)
+            menuBox(window, bx, by, 10, MENU_BTN_H, Color(255, 244, 200), Color(0, 0, 0, 0), 0);
+        Text bt;
+        bt.setFont(font);
+        bt.setString(menuBtnText[i]);
+        bt.setCharacterSize(32);
+        bt.setFillColor(sel ? Color(40, 14, 6) : Color(230, 226, 245));
+        menuPlaceCentered(bt, bx + MENU_BTN_W / 2, by + MENU_BTN_H / 2 - 3);
+        window.draw(bt);
+        if (sel)                                     // chhota ghoomta teer
+        {
+            Text ar;
+            ar.setFont(font);
+            ar.setString(">");
+            ar.setCharacterSize(36);
+            ar.setFillColor(Color(255, 214, 120));
+            menuPlaceCentered(ar, bx - 30 + 6 * std::sin(menuTick * 0.2f), by + MENU_BTN_H / 2 - 3);
+            window.draw(ar);
+        }
+    }
+}
+
+// ---------------- controls screen (keys dabane par light hoti hain) ----------------
+void menuKey(RenderWindow& window, Font& font, float x, float y, float w, const char* label, bool lit)
+{
+    float off = lit ? 5.0f : 0.0f;
+    menuBox(window, x, y + 6, w, 56, Color(20, 14, 30), Color(20, 14, 30), 0);       // key ka saya
+    menuBox(window, x, y + off, w, 56, lit ? Color(255, 176, 44) : Color(70, 56, 104), lit ? Color(255, 240, 180) : Color(160, 140, 210), 3);
+    Text t;
+    t.setFont(font);
+    t.setString(label);
+    t.setCharacterSize(26);
+    t.setFillColor(lit ? Color(40, 16, 4) : Color(240, 236, 255));
+    menuPlaceCentered(t, x + w / 2, y + 26 + off);
+    window.draw(t);
+}
+
+void menuLabel(RenderWindow& window, Font& font, float x, float y, const char* s, int size, Color c)
+{
+    Text t;
+    t.setFont(font);
+    t.setString(s);
+    t.setCharacterSize(size);
+    t.setFillColor(c);
+    t.setPosition(x, y);
+    window.draw(t);
+}
+
+void menuDrawControls(RenderWindow& window, Font& font)
+{
+    menuTick++;
+    window.clear();
+    menuDrawBackground(window);
+    menuBox(window, 60, 150, 1032, 580, Color(8, 4, 18, 200), Color(255, 150, 40), 3);
+
+    Text t;
+    t.setFont(font);
+    t.setString("CONTROLS");
+    t.setCharacterSize(64);
+    t.setStyle(Text::Bold);
+    t.setFillColor(Color(255, 196, 64));
+    t.setOutlineColor(Color(110, 24, 12));
+    t.setOutlineThickness(6);
+    menuPlaceCentered(t, 576, 70);
+    window.draw(t);
+    menuLabel(window, font, 330, 112, "Press the keys - they light up as you press them", 20, Color(190, 180, 220));
+
+    bool kA = Keyboard::isKeyPressed(Keyboard::A);
+    bool kD = Keyboard::isKeyPressed(Keyboard::D);
+    bool kW = Keyboard::isKeyPressed(Keyboard::W);
+    bool kS = Keyboard::isKeyPressed(Keyboard::S);
+    bool kSp = Keyboard::isKeyPressed(Keyboard::Space);
+    bool k1 = Keyboard::isKeyPressed(Keyboard::Num1);
+    bool k2 = Keyboard::isKeyPressed(Keyboard::Num2);
+    bool k3 = Keyboard::isKeyPressed(Keyboard::Num3);
+    bool kJ = Keyboard::isKeyPressed(Keyboard::J);
+    Color lab = Color(240, 236, 255);
+
+    float y = 185;
+    menuKey(window, font, 110, y, 56, "A", kA);
+    menuKey(window, font, 176, y, 56, "D", kD);
+    menuLabel(window, font, 350, y + 14, "RUN LEFT / RIGHT", 26, lab);
+    y += 72;
+    menuKey(window, font, 110, y, 56, "W", kW);
+    menuKey(window, font, 176, y, 56, "S", kS);
+    menuLabel(window, font, 350, y + 14, "CLIMB A LADDER UP / DOWN", 26, lab);
+    y += 72;
+    menuKey(window, font, 110, y, 56, "S", kS);
+    menuLabel(window, font, 350, y + 14, "CROUCH (STANDING ON THE GROUND)", 26, lab);
+    y += 72;
+    menuKey(window, font, 110, y, 200, "SPACE", kSp);
+    menuLabel(window, font, 350, y + 14, "JUMP  (JUMP AGAIN IN THE AIR WITH DOUBLE JUMP)", 26, lab);
+    y += 72;
+    menuKey(window, font, 110, y, 56, "1", k1);
+    menuKey(window, font, 176, y, 56, "2", k2);
+    menuKey(window, font, 242, y, 56, "3", k3);
+    menuLabel(window, font, 350, y + 14, "WHIP  /  MAGNUM  /  GRENADE", 26, lab);
+    y += 72;
+    menuKey(window, font, 110, y, 56, "J", kJ);
+    menuLabel(window, font, 350, y + 14, "ATTACK WITH THE SELECTED WEAPON", 26, lab);
+
+    menuLabel(window, font, 110, 668, "In the game:   ENTER = back to the menu      ESC = quit", 22, Color(255, 196, 64));
+
+    // BACK button
+    Vector2f p = window.mapPixelToCoords(Mouse::getPosition(window));
+    bool hov = (p.x >= CTRL_BACK_X && p.x <= CTRL_BACK_X + CTRL_BACK_W && p.y >= CTRL_BACK_Y && p.y <= CTRL_BACK_Y + CTRL_BACK_H);
+    if (hov && menuBackHover == false)
+        menuSfx = 1;
+    menuBackHover = hov;
+    menuBox(window, CTRL_BACK_X, CTRL_BACK_Y, CTRL_BACK_W, CTRL_BACK_H, hov ? Color(236, 140, 24) : Color(34, 24, 56, 215), hov ? Color(255, 214, 120) : Color(130, 100, 180), 3);
+    Text bt;
+    bt.setFont(font);
+    bt.setString("BACK");
+    bt.setCharacterSize(30);
+    bt.setFillColor(hov ? Color(40, 14, 6) : Color(230, 226, 245));
+    menuPlaceCentered(bt, CTRL_BACK_X + CTRL_BACK_W / 2, CTRL_BACK_Y + CTRL_BACK_H / 2 - 3);
+    window.draw(bt);
+}
+
+// ---------------- events: mouse aur keyboard ----------------
+// gameState: 0 main menu, 3 controls. return = MENU_ACT_PLAY / MENU_ACT_QUIT / MENU_ACT_NONE
+int menuActivate(int i, int& gameState)
+{
+    if (i == 0)
+        return MENU_ACT_PLAY;
+    if (i == 1)
+    {
+        gameState = 3;
+        return MENU_ACT_NONE;
+    }
+    return MENU_ACT_QUIT;
+}
+
+int menuHandleEvent(const Event& ev, RenderWindow& window, int& gameState)
+{
+    int act = MENU_ACT_NONE;
+    if (gameState == 0)
+    {
+        if (ev.type == Event::KeyPressed)
+        {
+            if (ev.key.code == Keyboard::Up || ev.key.code == Keyboard::W)
+            {
+                menuSel = (menuSel + 2) % 3;
+                menuSfx = 1;
+            }
+            else if (ev.key.code == Keyboard::Down || ev.key.code == Keyboard::S)
+            {
+                menuSel = (menuSel + 1) % 3;
+                menuSfx = 1;
+            }
+            else if (ev.key.code == Keyboard::Enter || ev.key.code == Keyboard::Space)
+            {
+                menuSfx = 2;
+                act = menuActivate(menuSel, gameState);
+            }
+            else if (ev.key.code == Keyboard::Escape)
+                act = MENU_ACT_QUIT;
+        }
+        else if (ev.type == Event::MouseButtonPressed && ev.mouseButton.button == Mouse::Left)
+        {
+            Vector2f p = window.mapPixelToCoords(Vector2i(ev.mouseButton.x, ev.mouseButton.y));
+            for (int i = 0; i < 3; i++)
+            {
+                float by = MENU_BTN_Y0 + i * MENU_BTN_GAP;
+                if (p.x >= MENU_BTN_X && p.x <= MENU_BTN_X + MENU_BTN_W && p.y >= by && p.y <= by + MENU_BTN_H)
+                {
+                    menuSel = i;
+                    menuSfx = 2;
+                    act = menuActivate(i, gameState);
+                }
+            }
+        }
+    }
+    else if (gameState == 3)
+    {
+        if (ev.type == Event::KeyPressed && (ev.key.code == Keyboard::Escape || ev.key.code == Keyboard::Enter))
+        {
+            menuSfx = 2;
+            gameState = 0;
+        }
+        else if (ev.type == Event::MouseButtonPressed && ev.mouseButton.button == Mouse::Left)
+        {
+            Vector2f p = window.mapPixelToCoords(Vector2i(ev.mouseButton.x, ev.mouseButton.y));
+            if (p.x >= CTRL_BACK_X && p.x <= CTRL_BACK_X + CTRL_BACK_W && p.y >= CTRL_BACK_Y && p.y <= CTRL_BACK_Y + CTRL_BACK_H)
+            {
+                menuSfx = 2;
+                gameState = 0;
+            }
+        }
+    }
+    else if (gameState == 2)
+    {
+        if (ev.type == Event::KeyPressed)
+        {
+            if (ev.key.code == Keyboard::Up || ev.key.code == Keyboard::W || ev.key.code == Keyboard::Down || ev.key.code == Keyboard::S)
+            {
+                menuGoSel = 1 - menuGoSel;
+                menuSfx = 1;
+            }
+            else if (ev.key.code == Keyboard::Enter || ev.key.code == Keyboard::Space)
+            {
+                menuSfx = 2;
+                if (menuGoSel == 0)
+                    act = MENU_ACT_PLAY;
+                else
+                    gameState = 0;
+            }
+            else if (ev.key.code == Keyboard::Escape)
+                gameState = 0;
+        }
+        else if (ev.type == Event::MouseButtonPressed && ev.mouseButton.button == Mouse::Left)
+        {
+            Vector2f p = window.mapPixelToCoords(Vector2i(ev.mouseButton.x, ev.mouseButton.y));
+            for (int i = 0; i < 2; i++)
+            {
+                float by = MENU_BTN_Y0 + i * MENU_BTN_GAP;
+                if (p.x >= MENU_BTN_X && p.x <= MENU_BTN_X + MENU_BTN_W && p.y >= by && p.y <= by + MENU_BTN_H)
+                {
+                    menuSfx = 2;
+                    if (i == 0)
+                        act = MENU_ACT_PLAY;
+                    else
+                        gameState = 0;
+                }
+            }
+        }
+    }
+    return act;
+}
+
+// ---------------- game over screen ----------------
+void menuDrawGameOver(RenderWindow& window, Font& font)
+{
+    menuTick++;
+    // mouse hover
+    static int lastMx = -1;
+    static int lastMy = -1;
+    Vector2i m = Mouse::getPosition(window);
+    Vector2f p = window.mapPixelToCoords(m);
+    if (m.x != lastMx || m.y != lastMy)
+    {
+        lastMx = m.x;
+        lastMy = m.y;
+        for (int i = 0; i < 2; i++)
+        {
+            float by = MENU_BTN_Y0 + i * MENU_BTN_GAP;
+            if (p.x >= MENU_BTN_X && p.x <= MENU_BTN_X + MENU_BTN_W && p.y >= by && p.y <= by + MENU_BTN_H && menuGoSel != i)
+            {
+                menuGoSel = i;
+                menuSfx = 1;
+            }
+        }
+    }
+    window.clear();
+    menuDrawBackground(window);
+    menuBox(window, 0, 0, 1152, 896, Color(40, 0, 0, 120), Color(0, 0, 0, 0), 0);      // laal parda
+    float pulse = 0.5f + 0.5f * std::sin(menuTick * 0.07f);
+    Text t;
+    t.setFont(font);
+    t.setStyle(Text::Bold);
+    t.setString("GAME OVER");
+    t.setCharacterSize(120);
+    menuPlaceCentered(t, 576, 230);
+    t.setFillColor(Color(230, 40, 30, (int)(45 + 60 * pulse)));
+    t.setOutlineThickness(0);
+    t.setScale(1.06f, 1.06f);
+    window.draw(t);
+    t.setScale(1, 1);
+    t.setFillColor(Color(235, 60, 45));
+    t.setOutlineColor(Color(60, 0, 0));
+    t.setOutlineThickness(8);
+    window.draw(t);
+    menuLabel(window, font, 380, 320, "Hart has fallen... but the city still needs him.", 22, Color(220, 210, 235));
+    for (int i = 0; i < 2; i++)
+    {
+        bool sel = (menuGoSel == i);
+        float by = MENU_BTN_Y0 + i * MENU_BTN_GAP;
+        float bx = MENU_BTN_X + (sel ? 14 : 0);
+        menuBox(window, bx, by, MENU_BTN_W, MENU_BTN_H, sel ? Color(236, 140, 24) : Color(34, 24, 56, 215), sel ? Color(255, 214, 120) : Color(130, 100, 180), 3);
+        Text bt;
+        bt.setFont(font);
+        bt.setString(menuGoText[i]);
+        bt.setCharacterSize(32);
+        bt.setFillColor(sel ? Color(40, 14, 6) : Color(230, 226, 245));
+        menuPlaceCentered(bt, bx + MENU_BTN_W / 2, by + MENU_BTN_H / 2 - 3);
+        window.draw(bt);
+    }
+}
+
+// ---------------- interactive tutorial (screens 35 se 38) ----------------
+// tutorial (screens 35 se 38) ka apna saaf background: purani tasveeron mein purane instructions aur dhundla/noisy effect baked tha,
+// isliye ab aasman, skyline aur zameen code se banti hai (sirf wahi blocks jo map mein hain, jaise Level 1 mein)
+void tutorialDrawBackground(RenderWindow& window, char** lvl, Sprite& blockSprite, int screen, int screen_width, int cell_size)
+{
+    for (int y = 0; y < 896; y += 16)                // aasman: upar gehra neela, neeche garam
+    {
+        float t = y / 640.0f;
+        if (t > 1) t = 1;
+        int rr = 18 + (int)(120 * t * t);
+        int gg = 20 + (int)(50 * t);
+        int bb = 60 + (int)(40 * t) - (int)(50 * t * t);
+        menuBox(window, 0, (float)y, 1152, 17, Color(rr, gg, bb), Color(0, 0, 0, 0), 0);
+    }
+    for (int i = 0; i < 40; i++)                      // taare
+    {
+        int sx = (i * 197 + screen * 53) % 1152;
+        int sy = (i * 61 + 13) % 260;
+        menuBox(window, (float)sx, (float)sy, 3, 3, Color(255, 255, 255, 150), Color(0, 0, 0, 0), 0);
+    }
+    for (int layer = 0; layer < 2; layer++)           // 2 layer ki skyline (hilti nahi)
+    {
+        int bw = 96 + layer * 30;
+        Color col = (layer == 0) ? Color(52, 34, 78) : Color(30, 20, 48);
+        for (int i = 0; i < 14; i++)
+        {
+            int h = 150 + ((i * 53 + layer * 37 + screen * 17 + ((i * i) % 5) * 29) % (200 + layer * 60));
+            float x = (float)(i * bw - layer * 40);
+            float top = 640.0f - h;
+            menuBox(window, x, top, (float)bw - 6, (float)h, col, Color(0, 0, 0, 0), 0);
+            for (int k = 0; k < 9; k++)
+            {
+                if (((i * 5 + k * 11 + screen) % 4) == 0)
+                    menuBox(window, x + 12 + (k % 3) * 26, top + 16 + (k / 3) * 34, 10, 14, Color(255, 205, 100, 170), Color(0, 0, 0, 0), 0);
+            }
+        }
+    }
+    menuBox(window, 0, 640, 1152, 256, Color(14, 10, 24), Color(0, 0, 0, 0), 0);     // zameen ke neeche andhera
+    for (int i = 0; i < 12; i++)                                                     // sahare ke khambe
+        menuBox(window, (float)(i * 100 + 30), 640, 26, 256, Color(60, 28, 22), Color(0, 0, 0, 0), 0);
+    int start = screen * screen_width;                                               // map ke blocks (zameen, boxes, gates)
+    for (int r = 0; r < 14; r++)
+    {
+        for (int c = start; c < start + screen_width; c++)
+        {
+            char ch = lvl[r][c];
+            if (ch == '#' || ch == 'z' || ch == 'y')
+            {
+                blockSprite.setPosition((float)((c - start) * cell_size), (float)(r * cell_size));
+                window.draw(blockSprite);
+            }
+        }
+    }
+}
+
+// upar ka live instruction panel. flags = kya key dab chuki hai (game ki apni tutPressed wali), score = coins ka score
+void tutorialDraw(RenderWindow& window, Font& font, int screen, bool p1, bool p2, bool p3, bool pJ, int score)
+{
+    static int lastScreen = -1;
+    static int ticks = 0;
+    if (screen != lastScreen)
+    {
+        lastScreen = screen;
+        ticks = 0;
+    }
+    ticks++;
+    float slide = ticks / 20.0f;
+    if (slide > 1) slide = 1;
+    float oy = 14 - (1 - slide) * (1 - slide) * 180;      // upar se neeche aata hai
+    float px = 146;
+    float pw = 860;
+    float ph = 150;
+    float pulse = 0.5f + 0.5f * std::sin(ticks * 0.15f);
+
+    const char* head = "";
+    const char* line1 = "";
+    const char* line2 = "";
+    bool done = false;
+    if (screen == 35)
+    {
+        head = "TRAINING 1 / 4  -  MOVE AND JUMP";
+        line1 = "Run with A and D. Jump with SPACE.";
+        line2 = "Now head to the right  >>>";
+    }
+    else if (screen == 36)
+    {
+        head = "TRAINING 2 / 4  -  WEAPONS";
+        line1 = "Press 1, 2 and 3 to pick weapons.";
+        done = (p1 && p2 && p3);
+        line2 = done ? "GATE OPEN  >>>" : "Gate opens after you try all three.";
+    }
+    else if (screen == 37)
+    {
+        head = "TRAINING 3 / 4  -  ATTACK";
+        line1 = "Press J to attack.";
+        done = pJ;
+        line2 = done ? "GATE OPEN  >>>" : "Gate opens when you strike.";
+    }
+    else
+    {
+        head = "TRAINING 4 / 4  -  COLLECT";
+        line1 = "Jump up the boxes and grab coins.";
+        done = (score >= 250);
+        line2 = done ? "GATE OPEN  >>>  Level 1 awaits!" : "Reach 250 points to open the gate.";
+    }
+
+    Color accent = done ? Color(90, 230, 120) : Color(255, 150, 40);
+    menuBox(window, px, oy, pw, ph, Color(6, 4, 16, 225), accent, 3);
+    menuBox(window, px, oy, 8, ph, accent, Color(0, 0, 0, 0), 0);
+    menuLabel(window, font, px + 26, oy + 10, head, 22, done ? Color(120, 240, 150) : Color(255, 196, 64));
+    menuLabel(window, font, px + 26, oy + 42, line1, 20, Color(240, 236, 255));
+    if (done)
+        menuLabel(window, font, px + 26, oy + 68, line2, 20, Color(120, 240, 150, (int)(150 + 105 * pulse)));
+    else
+        menuLabel(window, font, px + 26, oy + 68, line2, 20, Color(190, 180, 220));
+
+    // live key caps (neeche wali patti mein, text ke neeche)
+    float kx = px + 26;
+    float ky = oy + 90;
+    if (screen == 35)
+    {
+        menuKey(window, font, kx, ky, 56, "A", Keyboard::isKeyPressed(Keyboard::A));
+        menuKey(window, font, kx + 68, ky, 56, "D", Keyboard::isKeyPressed(Keyboard::D));
+        menuKey(window, font, kx + 136, ky, 150, "SPACE", Keyboard::isKeyPressed(Keyboard::Space));
+    }
+    else if (screen == 36)
+    {
+        menuKey(window, font, kx, ky, 56, "1", p1);
+        menuKey(window, font, kx + 68, ky, 56, "2", p2);
+        menuKey(window, font, kx + 136, ky, 56, "3", p3);
+    }
+    else if (screen == 37)
+    {
+        menuKey(window, font, kx, ky, 56, "J", pJ || Keyboard::isKeyPressed(Keyboard::J));
+    }
+    else
+    {
+        // coins ka progress bar
+        float bw = 420;
+        float fill = score / 250.0f;
+        if (fill > 1) fill = 1;
+        menuBox(window, kx, ky + 12, bw, 30, Color(30, 22, 50), Color(160, 140, 210), 3);
+        menuBox(window, kx, ky + 12, bw * fill, 30, done ? Color(90, 230, 120) : Color(255, 176, 44), Color(0, 0, 0, 0), 0);
+        char num[12];
+        char txt[32];
+        menuIntText(num, score > 250 ? 250 : score);
+        int k = 0;
+        while (num[k] != 0) { txt[k] = num[k]; k++; }
+        const char* tail = " / 250";
+        int m = 0;
+        while (tail[m] != 0) { txt[k] = tail[m]; k++; m++; }
+        txt[k] = 0;
+        Text t;
+        t.setFont(font);
+        t.setString(txt);
+        t.setCharacterSize(18);
+        t.setFillColor(Color(240, 236, 255));
+        menuPlaceCentered(t, kx + bw / 2, ky + 27);
+        window.draw(t);
+    }
+}
+
  void display_level(RenderWindow& window, char**lvl, Texture& bgTex,Sprite& bgSprite,Texture& blockTexture,Sprite& blockSprite, Sprite& vGirderSprite,Sprite& decorSprite, Sprite& ladderSprite,Sprite lvl2Sprite[], Sprite lvl3Sprite[], Sprite lvl4Sprite[],Sprite lvl0Sprite[],Sprite lvlxSprite[],int height, const int width, const int cell_size, const int screen_width, int current_screen, Sprite &whiteSprite)
 {
     if (current_screen >= 39)
@@ -6877,21 +7570,7 @@ int screen_y = 896;
     int lvl0Index = current_screen - 35;
     if (lvl0Index >= 0 && lvl0Index < 4)
     {
-        window.draw(lvl0Sprite[lvl0Index]);
-        if (current_screen == 38)   // tutorial ki aakhri screen: jump seekhne wale boxes (zameen row 9 tasveer mein hai)
-        {
-            for (int i = 0; i < 9; i++)
-            {
-                for (int j = 38 * screen_width; j < 39 * screen_width; j++)
-                {
-                    if (lvl[i][j] == '#')
-                    {
-                        blockSprite.setPosition((j - 38 * screen_width) * cell_size, i * cell_size);
-                        window.draw(blockSprite);
-                    }
-                }
-            }
-        }
+        tutorialDrawBackground(window, lvl, blockSprite, current_screen, screen_width, cell_size);   // NAYA: saaf background (purani tasveer mein purane instructions aur dhundla effect tha)
     }
     return;
 }
@@ -7148,6 +7827,20 @@ ladderSprite.setTexture(ladderTexture);
     menuMusic.setVolume(menuMusicVolume);
     menuMusic.setLoop(true);
 
+    // NAYA MENU: button ki awaazein (hover = halki tik, click = do tone ki beep)
+    SoundBuffer uiHoverBuffer;
+    SoundBuffer uiClickBuffer;
+    Sound uiHoverSound;
+    Sound uiClickSound;
+    if (!uiHoverBuffer.loadFromFile("Assets/Data/ui_hover.ogg"))
+        cout << "Assets/Data/ui_hover.ogg load nahi hui" << endl;
+    if (!uiClickBuffer.loadFromFile("Assets/Data/ui_click.ogg"))
+        cout << "Assets/Data/ui_click.ogg load nahi hui" << endl;
+    uiHoverSound.setBuffer(uiHoverBuffer);
+    uiClickSound.setBuffer(uiClickBuffer);
+    uiHoverSound.setVolume(50);
+    uiClickSound.setVolume(70);
+
     //player data
     float player_x = 100;
     float player_y = 60;
@@ -7370,6 +8063,21 @@ initialize_level0_bg_only(lvl, level_width);
 	pickupSound.setBuffer(pickupBuffer);
 	deathSound.setVolume(60);
 	pickupSound.setVolume(60);
+	// FIX BOSS SOUND: dono bosses ki apni alag marne ki awaaz (pehle normal enemy wali enemy_death.ogg bajti thi)
+	// boss1_death.ogg = monster ki cheekh + dhamake + malba (3.6 s), boss2_death.ogg = energy charge + dhamake + aakhri blast (5.8 s)
+	SoundBuffer boss1DeathBuffer;
+	SoundBuffer boss2DeathBuffer;
+	Sound boss1DeathSound;
+	Sound boss2DeathSound;
+	if (!boss1DeathBuffer.loadFromFile("Assets/Data/boss1_death.ogg"))
+		cout << "boss1_death.ogg load nahi hui" << endl;
+	if (!boss2DeathBuffer.loadFromFile("Assets/Data/boss2_death.ogg"))
+		cout << "boss2_death.ogg load nahi hui" << endl;
+	boss1DeathSound.setBuffer(boss1DeathBuffer);
+	boss2DeathSound.setBuffer(boss2DeathBuffer);
+	boss1DeathSound.setVolume(80);
+	boss2DeathSound.setVolume(80);
+	int fbPrevState = 0;      // FIX BOSS SOUND: screen 34 wale boss ki pichhli frame ki halat (marne ki shuruaat pakadne ke liye)
     	// item ke nazar aane ki awaazein: har type ki alag
 	SoundBuffer grenadeBuffer;
 	SoundBuffer bulletBuffer;
@@ -7781,8 +8489,8 @@ jumpSound.setVolume(60);
     int lastBossHp = bossMaxHp;              // pichli frame mein boss 1 ki health
     float lastFbHp = 0;                      // pichli frame mein screen 34 wale boss ki health
     int bossDropCooldown = 0;                // do drops ke beech kam se kam itne frames
-    const int bossDropGap = 150;             // 2.5 second
-    const int bossDropChance = 30;           // har damage par kitne percent chance se kuch girega
+    const int bossDropGap = 120;             // 2 second (pehle 2.5 second)
+    const int bossDropChance = 40;           // har damage par kitne percent chance se kuch girega (pehle 30)
 
     // NAYA LEVEL 4 FINAL BOSS (screen 34): saara data in 3 arrays mein, code enemies.h ke aakhir mein hai
     float fbf[FB_NF] = { 0 };
@@ -7828,6 +8536,36 @@ controlsSprite.setPosition(0, 0);
             if (ev.type == Event::Closed)
             {
                 window.close();
+            }
+
+            // NAYA MENU: main menu (state 0) aur controls screen (state 3) ke mouse aur keyboard events
+            if (gameState == 0 || gameState == 2 || gameState == 3)     // 2 = game over
+            {
+                int menuAct = menuHandleEvent(ev, window, gameState);
+                if (menuSfx == 2)
+                    uiClickSound.play();
+                else if (menuSfx == 1)
+                    uiHoverSound.play();
+                menuSfx = 0;
+                if (menuAct == MENU_ACT_QUIT)
+                    window.close();
+                else if (menuAct == MENU_ACT_PLAY)
+                {
+                    // PLAY = hamesha tutorial se shuru (compulsory). Tutorial khatam hote hi Level 1 mein chala jata hai
+                    player_x = 631 * cell_size + 32;
+                    player_y = 480;
+                    velocityY = 0;
+                    safe_x = player_x;
+                    safe_y = player_y;
+                    hudLives = 3; hudHp = 100; hudScore = 0;
+                    tutPressed1 = false; tutPressed2 = false; tutPressed3 = false; tutPressedJ = false;
+                    lastscreen = -1;                 // taake tutorial ka gaana dobara chune
+                    lvlMusic.play();
+                    lvlMusic.setLoop(true);
+                    gameState = 1;
+                }
+                if (DEV_SHORTCUTS == false || gameState != 0)
+                    continue;                        // is event par menu ka kaam khatam
             }
 
             if (ev.type == Event::KeyPressed)
@@ -8048,11 +8786,14 @@ if (gameState != 1)
             window.clear();
 
             if (gameState == 0)
-                window.draw(mainMenuSprite);
+                menuDrawMain(window, hudFont);        // NAYA MENU (purani mainMenuSprite ki jagah)
             else if (gameState == 2)
-                window.draw(gameOverSprite);
+                menuDrawGameOver(window, hudFont);    // NAYA GAME OVER SCREEN (purani gameOverSprite ki jagah)
             else if (gameState == 3)
-                window.draw(controlsSprite);
+                menuDrawControls(window, hudFont);    // NAYA CONTROLS SCREEN (purani controlsSprite ki jagah)
+            if (menuSfx == 1)
+                uiHoverSound.play();                  // mouse kisi button par aaya
+            menuSfx = 0;
 
             window.display();
             continue;
@@ -8495,11 +9236,19 @@ if (current_screen == 33 && player_x + PlayerWidth >= 612 * cell_size - 8 && pla
     {
         int fbScore = fbupdate(lvl, fbf, fbi, fbp, 34 * screen_width * cell_size,
             player_x + PlayerWidth / 2, player_y + PlayerHeight / 2, cell_size, height);
+        // FIX BOSS SOUND: boss 2 ki marne ki awaaz us waqt shuru jab dhamake wali halat (state 6) shuru ho, aakhir mein nahi
+        if (fbi[FI_STATE] == 6 && fbPrevState != 6)
+            boss2DeathSound.play();
+        fbPrevState = fbi[FI_STATE];
         if (fbScore > 0)
         {
-            deathSound.play();
-            hudScore += fbScore;
+            hudScore += fbScore;       // (pehle yahan normal deathSound bajta tha, ab boss2DeathSound upar bajta hai)
         }
+    }
+    else if (fbi[FI_ACTIVE] == 0 && fbi[FI_DEAD] == 0)
+    {
+        fbPrevState = 0;
+        boss2DeathSound.stop();        // screen chhor di, marne ki awaaz beech mein band
     }
 
     if (bossFlash > 0)
@@ -8511,7 +9260,7 @@ if (current_screen == 33 && player_x + PlayerWidth >= 612 * cell_size - 8 && pla
     {
         bossAlive = false;
         boss1Dead = true;          // dobara spawn nahi hoga
-        deathSound.play();
+        boss1DeathSound.play();    // FIX BOSS SOUND: boss 1 ki apni awaaz
         hudScore += 500;
         for (int k = 0; k < 3; k++)
             bbActive[k] = false;
@@ -8762,6 +9511,7 @@ if (hudHp <= 0) // this is for when the lives end and the game stops
         lostSound.play();
         sleep(lostBuffer.getDuration());
        gameState = 2;
+       menuGoSel = 0;
     
     }
 }
@@ -8792,6 +9542,9 @@ if (hudHp <= 0) // this is for when the lives end and the game stops
 		// level ke hisaab se random powerups: time dilation Level 2 se, double jump Level 3 se
 		if (hudLevel < 2 && puActive[1] == false) puSpawnTimer[1] = puDelay[1];
 		if (hudLevel < 3 && puActive[2] == false) puSpawnTimer[2] = puDelay[2];
+		// FIX BOSS LEVEL: boss screens (33, 34) par random health powerup tab hi aaye jab HP 50 se kam ho (pehle har 30 second baad aata tha)
+		if ((current_screen == 33 || current_screen == 34) && puActive[0] == false && hudHp > 50 && puSpawnTimer[0] < 900)
+			puSpawnTimer[0] = 900;
 		bool puGot[3] = {false, false, false};
         if (current_screen >= 35 && current_screen < 39)   // tutorial (screens 35 se 38): random powerups nahi aayenge
         {
@@ -9139,9 +9892,9 @@ if (hudHp <= 0) // this is for when the lives end and the game stops
         {
             int dropType;
             if (hudHp * 100 / hudMaxHp < 50)   // health kam hai to health zyada girti hai
-                dropType = pickitem(5, 15, 20, 50, 5, 5);
+                dropType = pickitem(10, 25, 30, 25, 5, 5);   // FIX: health kam ho tab bhi health 50 nahi, 25 percent (grenade/bullets ka hissa barha)
             else
-                dropType = pickitem(25, 20, 25, 20, 5, 5);
+                dropType = pickitem(20, 38, 38, 0, 2, 2);    // FIX: health theek ho to health bilkul nahi girti, zyada tar grenade aur bullets
             spawnitem(bossDropX - 12, bossDropY, dropType, itemtype, itemX, itemY, itemSpeedX, itemSpeedY,
                 itemdelay, itemtimer, maxitems, itemlife, effectduration);
             bossDropCooldown = bossDropGap;
@@ -9152,6 +9905,8 @@ if (hudHp <= 0) // this is for when the lives end and the game stops
         hudDraw(window, hudStripSprite, hudText, hudIconSprite, hudScore, magnumAmmo, 
 			grenadeCount, hudLives, hudLevel, coins, currentWeapon == 0, currentWeapon == 1,
 			 currentWeapon == 2, hudTime, hudBarSprite, (hudHp > hudMaxHp ? hudMaxHp : hudHp), hudMaxHp);//ye hud ko draw krne keliye function call hua
+        if (current_screen >= 35 && current_screen < 39)   // NAYA MENU BATCH: tutorial ka live instruction panel (upar)
+            tutorialDraw(window, hudFont, current_screen, tutPressed1, tutPressed2, tutPressed3, tutPressedJ, hudScore);
         if (fbi[FI_ACTIVE] == 1)
             hudDrawBossBar(window, hudBarSprite, fbf[FB_HP], fbf[FB_MAXHP]);
         else if (bossAlive == true && current_screen == 33)
