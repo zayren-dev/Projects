@@ -3927,6 +3927,13 @@ void p2brutejump(int i)
 	}
 	else if (p2follow && std::fabs(p2dx) < 140)
 		jumpvx = 0;                                                 // Hart bilkul paas hai, wahin kood jao
+	if (bestrow < 0)
+	{
+		// FIX: agar kooday ki jagah neeche zameen nahi (gadha) to wahin kood jao, gadhe mein na girna
+		int landcol = (int)((cx + jumpvx * 37) / p2cs);
+		if (landcol < leftcol || landcol > rightcol || isgirder(p2L[footrow][landcol]) == false)
+			jumpvx = 0;
+	}
 	p2vy[i] = jumpvy;
 	p2vx[i] = jumpvx;
 	p2state[i] = 2;
@@ -3944,6 +3951,14 @@ void p2updatebrute(int i)
 	{
 		if (p2follow)
 			p2face[i] = p2sign(p2dx);
+		// FIX: brute ab zameen par Hart ki taraf chalta hai (kinare par ruk jata hai), bohot paas ho to peeche hat-ta hai
+		if (p2follow && ground)
+		{
+			if (std::fabs(p2dx) > 240)
+				walkstep2(p2L, p2x[i], p2y[i], 1.3f * p2face[i], p2ew, p2eh, p2left, p2right, p2cs, p2ht, true);
+			else if (std::fabs(p2dx) < 110)
+				walkstep2(p2L, p2x[i], p2y[i], -1.0f * p2face[i], p2ew, p2eh, p2left, p2right, p2cs, p2ht, true);
+		}
 		if (p2timer[i] > 0)
 			p2timer[i]--;
 		else if (p2follow && ground && std::fabs(p2dx) < 760)
@@ -4000,6 +4015,8 @@ void p2updatebrute(int i)
 // p2state: 0 rengta hai, 1 kinare par ruk kar dekhta hai (22), 2 tairta hai (hawa mein, gaps ke upar), 3 pounce ki tayyari (24),
 //          4 Hart par kood raha hai, 5 utar kar sambhalta hai (20).  p2aux = pounce ka cooldown.  p2fa = sine ka phase, p2fb = udne ki unchai
 
+const bool P2_JACKSWIM = false;     // true karo to jack gadhon ke upar tairega
+
 bool p2jackcanpounce(int i)
 {
 	return (p2follow && p2aux[i] <= 0 && std::fabs(p2dx) < 40 && p2dyfeet > 40 && p2dyfeet < 460);
@@ -4014,8 +4031,8 @@ void p2updatejack(int i)
 	if (s == 0)
 	{
 		bool ground = p2physics(i, 0.9f, -1000);
-		if (p2follow && p2dyfeet > 40 && std::fabs(p2dx) > 60)
-			p2face[i] = p2sign(p2dx);                 // Hart neeche hai: uske upar pahunchne ki koshish
+		if (p2follow && std::fabs(p2dx) > 60)
+			p2face[i] = p2sign(p2dx);                 // FIX: hamesha Hart ki taraf rengta hai
 		if (ground)
 		{
 			if (p2jackcanpounce(i))
@@ -4043,7 +4060,7 @@ void p2updatejack(int i)
 		}
 		if (p2timer[i] <= 0)
 		{
-			if (rand() % 100 < 55)                    // tair kar aage nikal jao
+			if (P2_JACKSWIM && rand() % 100 < 55)     // tair kar aage nikal jao (FIX: band, ab sirf zameen par rengta hai)
 			{
 				p2state[i] = 2;
 				p2timer[i] = 150 + rand() % 60;
@@ -4285,6 +4302,8 @@ void p2updateorb(int i)
 	{
 		if (p2follow && std::fabs(p2dx) > 300)
 			walkstep2(p2L, p2x[i], p2y[i], 0.8f * p2face[i], p2ew, p2eh, p2left, p2right, p2cs, p2ht, true);
+		else if (p2follow && std::fabs(p2dx) < 180)
+			walkstep2(p2L, p2x[i], p2y[i], -0.6f * p2face[i], p2ew, p2eh, p2left, p2right, p2cs, p2ht, true);   // FIX: bohot paas ho to peeche hato
 	}
 	else if (s == 1)
 		p2timer[i]--;
@@ -6308,7 +6327,7 @@ inline void initialize_level3_bg_only(char** lvl, int level_width)
 
     // screen 4
     level3_ground(lvl, s4 + 2, s4 + 3, 7);     
-    level3_ground(lvl, s4 + 4, s4 + 8, 4);    // pathar ab column 4 se shuru (pehle 5 tha, ledge aur pathar ke beech 1 column ka gadha tha jis mein Hart gir jata tha)
+    level3_ground(lvl, s4 + 3, s4 + 8, 4);   // FIX: pathar column 3 se shuru, taake toota hua block ki jagah par Hart khara ho sake    // pathar ab column 4 se shuru (pehle 5 tha, ledge aur pathar ke beech 1 column ka gadha tha jis mein Hart gir jata tha)
     level3_ground(lvl, s4 + 9, s4 + 12, 8);    
      //level3_ground(lvl, s4 + 13, s4 + 15, 10);   
     level3_ground(lvl, s4 + 16, s4 + 17, 9);    
@@ -6321,7 +6340,9 @@ inline void initialize_level3_bg_only(char** lvl, int level_width)
     //screen 6
     level3_ground(lvl, s6 + 0, s6 + 4,7);
       level3_ground(lvl, s6 + 5, s6 + 10, 9);   
-    level3_ground(lvl, s6 + 11, s6 + 14, 7);   
+    level3_ground(lvl, s6 + 11, s6 + 14, 7);
+    level3_floating(lvl, s6 + 16, s6 + 17, 7);  // FIX: agli screen tak pahunchne ke liye chhota step (gap bohot chaura tha)
+    level3_floating(lvl, s7 + 0, s7 + 1, 6);    // FIX: agli screen ke left par step   
     level3_floating(lvl, s6 + 12, s6 + 15, 3);  // small floating yellow ledge
     level3_floating(lvl, s6 + 9, s6 + 9, 4);    // pillar ke saath chhota pathar ka ledge, sirf column 9 (column 10 par tasveer nahi, wahan sar takrata tha)
      //vertical wall
@@ -6337,9 +6358,9 @@ for (int i = 0; i <= 5; i++)
     level3_floating(lvl, s7 + 16, s7 + 17, 1);  
 
    // screen 8
-level3_ground(lvl, s8 + 0, s8 + 2, 8);       
-level3_floating(lvl, s8 + 3, s8 + 7, 8);     
-level3_floating(lvl, s8 + 12, s8 + 17, 4);   
+level3_ground(lvl, s8 + 0, s8 + 3, 8);   // FIX: sirf wahan solid jahan tasveer mein patthar hai (left)       
+// FIX: paani ke upar ka invisible floor hata diya (paani solid nahi hona chahiye)     
+level3_ground(lvl, s8 + 15, s8 + 17, 4);   // FIX: right patthar tasveer ke mutabiq (column 15 se)   
 //screen 9
 level3_ground(lvl, s9 + 0, s9 + 12, 8);    
 level3_ground(lvl, s9 + 5, s9 + 6, 5);     
@@ -6876,7 +6897,8 @@ int screen_y = 896;
 // dabane par light hoti hain, aur tutorial ki screens (35 se 38) par live instructions ka panel aata hai.
 // Sab kuch code se draw hota hai (koi nayi image nahi chahiye), sirf Assets/Data/font.ttf (HUD wala font) use hota hai.
 // =====================================================================================================
-const bool DEV_SHORTCUTS = false;      // true karo to purane T / V / B / N / M / X / H / C shortcut keys wapas (sirf testing ke liye)
+const bool DEV_SHORTCUTS = false;
+const bool LEVEL_SKIP = true;      // PageDown/] agla level, PageUp/[ pichla level (testing). Final submission se pehle false      // true karo to purane T / V / B / N / M / X / H / C shortcut keys wapas (sirf testing ke liye)
 
 const int MENU_ACT_NONE = 0;
 const int MENU_ACT_PLAY = 1;
@@ -7335,6 +7357,8 @@ int menuHandleEvent(const Event& ev, RenderWindow& window, int& gameState)
 }
 
 // ---------------- game over screen ----------------
+bool menuWon = false;     // true = game jeet gaya (YOU WIN), false = Hart mar gaya (GAME OVER)
+
 void menuDrawGameOver(RenderWindow& window, Font& font)
 {
     menuTick++;
@@ -7364,19 +7388,19 @@ void menuDrawGameOver(RenderWindow& window, Font& font)
     Text t;
     t.setFont(font);
     t.setStyle(Text::Bold);
-    t.setString("GAME OVER");
-    t.setCharacterSize(120);
+    if (menuWon) t.setString("YOU WIN!"); else t.setString("GAME OVER");
+    t.setCharacterSize(88);
     menuPlaceCentered(t, 576, 230);
     t.setFillColor(Color(230, 40, 30, (int)(45 + 60 * pulse)));
     t.setOutlineThickness(0);
     t.setScale(1.06f, 1.06f);
     window.draw(t);
     t.setScale(1, 1);
-    t.setFillColor(Color(235, 60, 45));
+    if (menuWon) t.setFillColor(Color(250, 200, 60)); else t.setFillColor(Color(235, 60, 45));
     t.setOutlineColor(Color(60, 0, 0));
     t.setOutlineThickness(8);
     window.draw(t);
-    menuLabel(window, font, 380, 320, "Hart has fallen... but the city still needs him.", 22, Color(220, 210, 235));
+    { Text sub; sub.setFont(font); if (menuWon) sub.setString("Hart cleared Project Doom. The city is safe."); else sub.setString("Hart has fallen... but the city still needs him."); sub.setCharacterSize(18); sub.setFillColor(Color(220, 210, 235)); menuPlaceCentered(sub, 576, 335); window.draw(sub); }
     for (int i = 0; i < 2; i++)
     {
         bool sel = (menuGoSel == i);
@@ -8538,6 +8562,39 @@ controlsSprite.setPosition(0, 0);
                 window.close();
             }
 
+            // NAYA: level skip (testing ke liye). PageDown ya ] = agla level, PageUp ya [ = pichla level. Submit karte waqt LEVEL_SKIP false kar dena
+            if (LEVEL_SKIP && gameState == 1 && ev.type == Event::KeyPressed &&
+                (ev.key.code == Keyboard::PageDown || ev.key.code == Keyboard::RBracket ||
+                 ev.key.code == Keyboard::PageUp || ev.key.code == Keyboard::LBracket))
+            {
+                int levelStart[6] = { 630, 0, 108, 198, 504, 702 };   // tutorial, level 1, 2, 3, 4, level X
+                int nowCol = (int)(player_x / cell_size);
+                int nowIdx = 1;
+                if (nowCol >= 702) nowIdx = 5;
+                else if (nowCol >= 630) nowIdx = 0;
+                else if (nowCol >= 504) nowIdx = 4;
+                else if (nowCol >= 198) nowIdx = 3;
+                else if (nowCol >= 108) nowIdx = 2;
+                int newIdx = nowIdx;
+                if (ev.key.code == Keyboard::PageDown || ev.key.code == Keyboard::RBracket)
+                {
+                    if (newIdx < 5) newIdx++;
+                }
+                else
+                {
+                    if (newIdx > 0) newIdx--;
+                }
+                player_x = levelStart[newIdx] * cell_size + 32;
+                player_y = 60;
+                if (newIdx == 0)
+                    player_y = 480;
+                velocityY = 0;
+                safe_x = player_x;
+                safe_y = player_y;
+                tutPressed1 = true; tutPressed2 = true; tutPressed3 = true; tutPressedJ = true;
+                lastscreen = -1;                  // taake naye level ka gaana chal jaye
+            }
+
             // NAYA MENU: main menu (state 0) aur controls screen (state 3) ke mouse aur keyboard events
             if (gameState == 0 || gameState == 2 || gameState == 3)     // 2 = game over
             {
@@ -8559,6 +8616,7 @@ controlsSprite.setPosition(0, 0);
                     safe_y = player_y;
                     hudLives = 3; hudHp = 100; hudScore = 0;
                     tutPressed1 = false; tutPressed2 = false; tutPressed3 = false; tutPressedJ = false;
+                    menuWon = false;
                     lastscreen = -1;                 // taake tutorial ka gaana dobara chune
                     lvlMusic.play();
                     lvlMusic.setLoop(true);
@@ -9152,6 +9210,32 @@ if (current_screen == 33 && player_x + PlayerWidth >= 612 * cell_size - 8 && pla
     if (current_screen != 34 && fbi[FI_ACTIVE] == 1)
         fbreset(fbf, fbi, fbp);
 
+    // FIX: final boss marne ke baad screen 34 ki right deewar khul jati hai aur aage Level X shuru hota hai
+    if (current_screen == 34 && fbi[FI_DEAD] == 1)
+    {
+        for (int r = 4; r <= 8; r++)
+            lvl[r][35 * screen_width - 1] = '.';
+        if (player_x + PlayerWidth > 35 * screen_width * cell_size - 40)
+        {
+            player_x = LEVELX_START * cell_size + 32;
+            player_y = 60;
+            velocityY = 0;
+            safe_x = player_x;
+            safe_y = player_y;
+            hudScore += 3000;             // Level 4 clear ka bonus
+            current_screen = (int)(player_x / (screen_width * cell_size));
+        }
+    }
+    // FIX: Level X ki aakhri screen ke right kinare par pahunchne se game jeet jata hai
+    if (current_screen == 53 && player_x + PlayerWidth > level_width * cell_size - 80)
+    {
+        hudScore += 5000;
+        lvlMusic.stop();
+        menuWon = true;
+        menuGoSel = 0;
+        gameState = 2;
+    }
+
         // Jab player zameen par ho, to uski position save karo
         if (onGround && !onPlank) {   //edited by ayesha to not save the position when on plank
            safe_x = player_x;
@@ -9510,6 +9594,7 @@ if (hudHp <= 0) // this is for when the lives end and the game stops
         lvlMusic.stop();
         lostSound.play();
         sleep(lostBuffer.getDuration());
+       menuWon = false;
        gameState = 2;
        menuGoSel = 0;
     
